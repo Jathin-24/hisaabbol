@@ -139,6 +139,21 @@ async def test_gemini_cannot_misclassify_explicit_money_given_to_person(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_rule_loan_detection_keeps_person_identified_by_gemini(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini"); monkeypatch.setenv("GEMINI_API_KEY", "g"); monkeypatch.setenv("GEMINI_MODEL", "m")
+    out = {
+        "items": [{"label": "Today I gave my friend", "amount_rupees": 500, "category": "Lent (udhaar)"}],
+        "udhaar": {"person": "Rahul", "direction": "i_lent"}, "confidence": 0.9,
+    }
+    llm._transport = mock_transport(lambda r: httpx.Response(200, json={
+        "candidates": [{"content": {"parts": [{"text": json.dumps(out)}]}}]}))
+    result = await llm.understand("I am lending this to Rahul", 50000, None, None, "debit", {}, "en-IN")
+    draft = core.normalize_draft(result, 50000, None, {}, "debit", "I am lending this to Rahul", "en-IN")
+    assert draft["udhaar"] == {"person": "Rahul", "direction": "i_lent"}
+    assert draft["items"][0]["label"] == "Lent to Rahul"
+
+
+@pytest.mark.asyncio
 async def test_gemini_failure_falls_back_to_rules(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "gemini"); monkeypatch.setenv("GEMINI_API_KEY", "g"); monkeypatch.setenv("GEMINI_MODEL", "m")
     llm._transport = mock_transport(lambda r: httpx.Response(500))

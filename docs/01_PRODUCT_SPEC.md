@@ -32,12 +32,13 @@ Auto-import apps know the **merchant** but not the **why** ("₹450 Zomato" coul
 - A9 Settings: language (Hindi/English, Telugu/English, Tamil/English...), min prompt amount, TTS on/off, CSV export, delete all data.
 
 **Tier B — real auto-detect (needs a dev build)**
-- B1 Android `NotificationListenerService` bridge → feeds `parsePayment()` → creates capture + local notification. Works for UPI-app notifications (GPay, PhonePe, Paytm, BHIM) and bank-SMS notifications from the messaging app. Onboarding explains the permission in plain words and what is NOT read (only notifications from a whitelist of finance/SMS apps).
+- B1 Android `NotificationListenerService` bridge → feeds `parsePayment()` → creates capture + local notification. Uses a supported-app allow-list by default; the user may opt in to all app notifications and locally stored previews.
+- B1a Optional, user-initiated SMS inbox scan and opt-in new-SMS receiver. Requires Android SMS permissions; parses locally, sends structured payment fields only, and offers local message history with individual deletion.
 - B2 Battery-optimization onboarding (OEMs kill background services; see 07).
 - B3 Dedupe across sources.
 
 **Tier C — only if time remains**
-- C1 Udhaar ledger (voice: "Ramesh ko 500 udhaar diya") + reminder notification.
+- C1 Udhaar ledger (voice: "Ramesh ko 500 udhaar diya") + reminder notification. Voice drafts use concise person-aware labels and require a person before saving a lending/repayment to the ledger.
 - C2 Budgets with 80% alert. C3 TTS confirmations (Timbre). C4 Weekly digest notification.
 
 **Explicitly OUT for the 48 h build:** iOS, bank/Account Aggregator integration, cloud sync/accounts, family sharing, receipt OCR, hosting Evon.

@@ -1,0 +1,26 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <application>
+        <!-- The system binds this service once the user enables "Notification access" for the app. -->
+        <service
+            android:name="app.hisaabbol.notiflistener.HBNotificationListenerService"
+            android:exported="true"
+            android:label="HisaabBol"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <service android:name="app.hisaabbol.notiflistener.HBHeadlessTaskService" android:exported="false" />
+        <receiver
+            android:name="app.hisaabbol.notiflistener.HBSmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

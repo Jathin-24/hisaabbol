@@ -5,8 +5,8 @@
 ┌───────────────────────────┐      ┌──────────────────────────────────────────┐
 │ Web UI (included, minimal)│      │ api.py  routes, validation, error shape  │
 │ or Android app (optional) │─────►│ auth.py bearer tokens + rate limits      │
-│  - sends SMS/notification │ JSON │ core.py ingest · dedupe · prompt policy  │      ┌─ Gnani Prisma STT  /stt/v3
-│    text or pre-parsed     │ +    │         drafts · transactions · learning │─────►├─ Gnani Timbre TTS  /api/v1/tts/inference
+│  - parses SMS/notif text  │ JSON │ core.py ingest · dedupe · prompt policy  │      ┌─ Gnani Prisma STT  /stt/v3
+│    then sends structured  │ +    │         drafts · transactions · learning │─────►├─ Gnani Timbre TTS  /api/v1/tts/inference
 │  - records ≤12 s audio    │ audio│         udhaar · budgets · reports · CSV │      └─ Gemini (optional) structured understanding
 │  - shows prompts/report   │◄─────│ gnani.py semaphore, 429 retry, error map │
 └───────────────────────────┘      │ llm.py   gemini | rules fallback         │
@@ -15,10 +15,10 @@
                                    └──────────────────────────────────────────┘
 ```
 **Decisions**
-- **Backend does all the logic**; clients are thin: forward payment notifications, record audio, render JSON.
+- **Backend owns transaction logic**; Android also parses notification/SMS previews on-device so raw message text is not sent to the API.
 - **SQLite** is enough for a hackathon and a modest user base on one box. It lives at `DB_PATH`; mount a persistent disk in production or data resets on redeploy. Moving to Postgres = swap `db.py` and the `?` placeholders.
 - **Never block the user:** STT fail → typed note; LLM fail → rules; duplicate request → idempotency key; Gnani busy → serialized + retried.
-- **Privacy:** raw SMS is parsed in memory and dropped (not stored; error handler and access log never record bodies). Clients may parse on-device and send only structured fields. `DELETE /me/data` wipes everything; `DELETE /me` removes the account.
+- **Privacy:** the Android client parses SMS and notifications on-device and sends only structured payment fields. Full message previews can be kept locally only after the user opts in; the local history is capped at 100 and supports per-entry deletion and clearing. `DELETE /me/data` wipes server-side user data; `DELETE /me` removes the account.
 - **Credits:** only `/voice`, `/cash/voice` and `/tts` call Gnani; they have a stricter rate bucket and are counted in `/diagnostics`.
 - **Auth:** per-device random token (hash stored). Set `REGISTRATION_KEY` in production so only your client can create accounts.
 - **Known limits:** in-memory rate limiter and Gnani semaphore (correct for one instance only); synchronous SQLite calls inside async routes (fast, but not for heavy concurrent load).

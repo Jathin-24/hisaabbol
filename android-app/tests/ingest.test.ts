@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { flushQueue, handleNotification, type Deps, type QueuedIngest } from '../src/ingest';
 
-function mk(over: Partial<{ status: number; json: any; throws: boolean; session: boolean }> = {}) {
+function mk(over: Partial<{ status: number; json: any; throws: boolean; session: boolean; storeSmsText: boolean; storeNotificationText: boolean }> = {}) {
   const calls: { url: string; body: string; auth: string }[] = []; const notes: any[] = []; const history: any[] = []; let q: QueuedIngest[] = [];
   const deps: Deps = {
     getSession: async () => (over.session === false ? null : { token: 'tok', base: 'https://srv' }),
@@ -12,6 +12,8 @@ function mk(over: Partial<{ status: number; json: any; throws: boolean; session:
     notify: async n => { notes.push(n); },
     queue: { push: async i => { q.push(i); }, drain: async () => { const d = q; q = []; return d; } },
     recordHistory: async entry => { const i = history.findIndex(x => x.id === entry.id); if (i >= 0) history.splice(i, 1); history.unshift(entry); },
+    shouldStoreSmsText: async () => over.storeSmsText === true,
+    shouldStoreNotificationText: async () => over.storeNotificationText === true,
   };
   return { deps, calls, notes, history, queued: () => q };
 }
@@ -38,6 +40,45 @@ describe('handleNotification', () => {
     expect(JSON.stringify(t.history)).not.toContain('HDFC Bank');
   });
   it('handles UPI-app notifications (title + text)', async () => { const t = mk(); expect(await handleNotification(n({ title: 'Google Pay', text: 'Paid ₹250 to Zomato' }), t.deps)).toBe('prompt'); expect(JSON.parse(t.calls[0].body).parsed.amount).toBe(250); });
+  it('stores opted-in notification previews locally but never uploads them', async () => {
+    const text = 'Paid ₹250 to Zomato';
+    const t = mk({ storeNotificationText: true });
+    expect(await handleNotification(n({ title: 'Google Pay', text }), t.deps)).toBe('prompt');
+    expect(t.history[0].rawText).toBe(`Google Pay | ${text}`);
+    expect(t.calls[0].body).not.toContain(text);
+  });
+  it('identifies SMS payments, stores full text only by local opt-in, and never uploads it', async () => {
+    const text = 'Sent Rs.450.00 From HDFC Bank A/C *1234 To ZOMATO On 08/11/26 Ref 123456789012';
+    const sms = JSON.stringify({ app: 'sms.inbox', sender: 'HDFCBK', time: '1762600000000', text });
+    const t = mk({ storeSmsText: true });
+    expect(await handleNotification(sms, t.deps)).toBe('prompt');
+    expect(t.history[0]).toMatchObject({ app: 'sms.inbox', sender: 'HDFCBK', rawText: text, amountPaise: 45000 });
+    expect(t.calls[0].body).not.toContain(text);
+    expect(JSON.parse(t.calls[0].body).source).toBe('sms');
+
+    const privateHistory = mk();
+    await handleNotification(sms, privateHistory.deps);
+    expect(privateHistory.history[0]).not.toHaveProperty('rawText');
+    expect(privateHistory.history[0]).not.toHaveProperty('sender');
+  });
+  it('uses the same local SMS history id when the inbox is rescanned', async () => {
+    const t = mk();
+    const sms = JSON.stringify({ app: 'sms.inbox', sender: 'HDFCBK', time: '1762600000000', text: HDFC });
+    await handleNotification(sms, t.deps);
+    await handleNotification(sms, t.deps);
+    expect(t.history).toHaveLength(1);
+  });
+  it('keeps non-payment SMS metadata and stores its text only after local opt-in', async () => {
+    const t = mk();
+    expect(await handleNotification(JSON.stringify({ app: 'sms.inbox', sender: '12345', time: '1762600000000', text: 'Your OTP is 123456' }), t.deps)).toBe('ignored');
+    expect(t.history).toHaveLength(1);
+    expect(t.history[0]).toMatchObject({ app: 'sms.inbox', outcome: 'ignored' });
+    expect(t.history[0]).not.toHaveProperty('rawText');
+    expect(t.calls).toHaveLength(0);
+    const stored = mk({ storeSmsText: true });
+    await handleNotification(JSON.stringify({ app: 'sms.inbox', sender: '12345', time: '1762600000000', text: 'Your OTP is 123456' }), stored.deps);
+    expect(stored.history[0]).toMatchObject({ rawText: 'Your OTP is 123456', sender: '12345' });
+  });
   it('does not notify for auto-saved / duplicate results', async () => {
     let t = mk({ json: { action: 'auto_saved' } }); expect(await handleNotification(n({ text: HDFC }), t.deps)).toBe('saved'); expect(t.notes).toHaveLength(0);
     t = mk({ json: { action: 'duplicate' } }); expect(await handleNotification(n({ text: HDFC }), t.deps)).toBe('duplicate'); expect(t.notes).toHaveLength(0);

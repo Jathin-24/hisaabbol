@@ -132,6 +132,7 @@ def strip_amounts(text: str) -> str:
 def clean_expense_label(text: str, fallback: str = "Expense") -> str:
     """Keep the expense purpose, not payment narration, its spoken amount, or time context."""
     s = strip_amounts(text)
+    s = re.sub(r"\b(?:today|yesterday|tonight|this morning|this afternoon|this evening)\b", " ", s, flags=re.I)
     s = re.sub(r"\b(?:(?:early|late)\s+)?(?:in the|during the|at the|this|today in the|yesterday in the)\s+(?:early\s+)?(?:morning|afternoon|evening|night)\b",
                " ", s, flags=re.I)
     s = re.sub(r"^\s*(?:(?:early|late)\s+)?(?:morning|afternoon|evening|night)\b[\s,:-]*",
@@ -139,9 +140,9 @@ def clean_expense_label(text: str, fallback: str = "Expense") -> str:
     s = re.sub(r"\b(?:(?:early|late)\s+)?(?:morning|afternoon|evening|night)\s*$",
                " ", s, flags=re.I)
     s = re.sub(r"\b(?:i|we)\s+(?=(?:paid|spent|bought|purchased|ate|eat|had|have|drank|drink)\b)", "", s, flags=re.I)
-    s = re.sub(r"\b(?:paid|paying|pay|spent|spending|spend|bought|buying|buy|purchased|purchase|ate|eat|eaten|had|have|drank|drink|expense|transaction)\b",
+    s = re.sub(r"\b(?:paid|paying|pay|spent|spending|spend|bought|buying|buy|purchased|purchase|ate|eat|eaten|had|have|drank|drink|gave|give|giving|lend|lending|lent|borrowed|borrowing|loan|udhaar|expense|transaction)\b",
                " ", s, flags=re.I)
-    s = re.sub(r"\b(for|in|at|ke liye|par|pe|on|the|a|an|aur|and|ka|ki|ko|rupees?|rupaye|rupay|cash)\b",
+    s = re.sub(r"\b(for|in|at|as|my|ke liye|par|pe|on|the|a|an|aur|and|ka|ki|ko|rupees?|rupaye|rupay|cash)\b",
                " ", s, flags=re.I)
     words = re.sub(r"\s+", " ", s).strip(" ,.-").split()[:5]
     return " ".join(words).title() if words else fallback

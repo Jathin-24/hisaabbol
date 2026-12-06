@@ -3,11 +3,11 @@ import { ActivityIndicator, AppState, BackHandler, Linking, PermissionsAndroid, 
 import { StatusBar } from 'expo-status-bar';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import * as Notifications from 'expo-notifications';
-import { getPermissionStatus, requestPermission, setAllowedPackages, isIgnoringBatteryOptimizations, requestIgnoreBatteryOptimizations } from 'hisaabbol-notification-listener';
+import { getPermissionStatus, readInbox, requestPermission, setAllowedPackages, setAllNotificationsEnabled, setSmsMonitoringEnabled, isIgnoringBatteryOptimizations, requestIgnoreBatteryOptimizations } from 'hisaabbol-notification-listener';
 import { ALLOWED_PACKAGES, DEFAULT_SERVER_URL } from './src/config';
 import { ensureChannel, realDeps } from './src/headless';
-import { flushQueue } from './src/ingest';
-import { clearNotificationHistory, getNotificationHistory, getRegistrationKey, getServer, setRegistrationKey, setServer, setSession } from './src/storage';
+import { flushQueue, handleNotification } from './src/ingest';
+import { clearNotificationHistory, deleteNotificationHistoryEntry, getNotificationHistory, getRegistrationKey, getServer, getSmsSettings, setAllNotificationCapture, setRegistrationKey, setServer, setSession, setSmsStoreText, setSmsTracking } from './src/storage';
 import { scheduleDigest } from './src/schedule';
 import { realSched } from './src/schedule.native';
 
@@ -29,10 +29,11 @@ export default function App() {
 
   const toWeb = useCallback((m: object) => web.current?.postMessage(JSON.stringify(m)), []);
   const sendStatus = useCallback(async () => {
-    const [status, battery, notifications] = await Promise.all([
+    const [status, battery, notifications, microphone] = await Promise.all([
       getPermissionStatus(), isIgnoringBatteryOptimizations(), Notifications.getPermissionsAsync(),
+      Platform.OS === 'android' ? PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO) : Promise.resolve(null),
     ]);
-    toWeb({ type: 'notif_status', status, battery, notifications: notifications.granted });
+    toWeb({ type: 'notif_status', status, battery, notifications: notifications.granted, microphone });
   }, [toWeb]);
   const openCapture = useCallback((id: number) => { if (loaded.current) toWeb({ type: 'open_capture', id }); else pendingCapture.current = id; }, [toWeb]);
   const navigate = useCallback((hash: string) => { if (loaded.current) toWeb({ type: 'navigate', hash }); else pendingRoute.current = hash; }, [toWeb]);
@@ -44,7 +45,12 @@ export default function App() {
   }, []);
   useEffect(() => { // permissions + native allow-list, once
     (async () => {
-      setAllowedPackages(ALLOWED_PACKAGES); await ensureChannel();
+      let allNotifications = false;
+      try { allNotifications = (await getSmsSettings()).allNotifications; }
+      catch (error) { console.error('Could not load notification capture settings', error); }
+      setAllowedPackages(ALLOWED_PACKAGES);
+      setAllNotificationsEnabled(allNotifications);
+      await ensureChannel();
       if (Platform.OS === 'android') await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO).catch(() => {});
       await Notifications.requestPermissionsAsync().catch(() => {});
     })();
@@ -76,15 +82,94 @@ export default function App() {
     if (m.type === 'session' && m.token && m.base) { await setSession({ token: m.token, base: m.base }); flushQueue(realDeps).catch(() => {}); }
     if (m.type === 'get_notif_status') sendStatus();
     if (m.type === 'get_notification_history') {
-      try { toWeb({ type: 'notification_history', entries: await getNotificationHistory() }); }
+      try { toWeb({ type: 'notification_history', entries: await getNotificationHistory(), sms: await getSmsSettings() }); }
       catch (error) { toWeb({ type: 'notification_history_error', message: error instanceof Error ? error.message : 'Could not load notification history.' }); }
     }
     if (m.type === 'clear_notification_history') {
       try { await clearNotificationHistory(); toWeb({ type: 'notification_history_cleared' }); }
       catch (error) { toWeb({ type: 'notification_history_error', message: error instanceof Error ? error.message : 'Could not clear notification history.' }); }
     }
+    if (m.type === 'delete_notification_history_entry' && typeof m.id === 'string') {
+      try { await deleteNotificationHistoryEntry(m.id); toWeb({ type: 'notification_history_cleared' }); }
+      catch (error) { toWeb({ type: 'notification_history_error', message: error instanceof Error ? error.message : 'Could not delete this history entry.' }); }
+    }
+    if (m.type === 'set_sms_store_text' && typeof m.enabled === 'boolean') {
+      try { await setSmsStoreText(m.enabled); toWeb({ type: 'sms_settings_updated', sms: await getSmsSettings() }); }
+      catch (error) { toWeb({ type: 'sms_error', message: error instanceof Error ? error.message : 'Could not update SMS storage settings.' }); }
+    }
+    if (m.type === 'set_sms_tracking' && typeof m.enabled === 'boolean') {
+      if (!m.enabled) {
+        setSmsMonitoringEnabled(false);
+        await setSmsTracking(false);
+        toWeb({ type: 'sms_settings_updated', sms: await getSmsSettings() });
+      } else {
+        if (Platform.OS !== 'android') {
+          toWeb({ type: 'sms_error', message: 'SMS inbox access is available on Android only.' });
+          return;
+        }
+        try {
+          const permissions = await PermissionsAndroid.requestMultiple([
+            PermissionsAndroid.PERMISSIONS.READ_SMS,
+            PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+          ]);
+          const granted = Object.values(permissions).every(result => result === PermissionsAndroid.RESULTS.GRANTED);
+          if (!granted) {
+            setSmsMonitoringEnabled(false);
+            await setSmsTracking(false);
+            toWeb({ type: 'sms_error', message: 'SMS permission was not granted. Notification-based payment detection remains available.' });
+          } else {
+            await setSmsTracking(true);
+            setSmsMonitoringEnabled(true);
+            toWeb({ type: 'sms_settings_updated', sms: await getSmsSettings() });
+          }
+        } catch (error) {
+          setSmsMonitoringEnabled(false);
+          await setSmsTracking(false);
+          toWeb({ type: 'sms_error', message: error instanceof Error ? error.message : 'Could not enable SMS monitoring.' });
+        }
+      }
+    }
+    if (m.type === 'set_all_notifications' && typeof m.enabled === 'boolean') {
+      if (Platform.OS !== 'android') {
+        toWeb({ type: 'sms_error', message: 'Notification history is available on Android only.' });
+        return;
+      }
+      try {
+        if (!m.enabled) setAllNotificationsEnabled(false);
+        await setAllNotificationCapture(m.enabled);
+        if (m.enabled) setAllNotificationsEnabled(true);
+        if (m.enabled && await getPermissionStatus() !== 'authorized') requestPermission();
+        toWeb({ type: 'sms_settings_updated', sms: await getSmsSettings() });
+      } catch (error) {
+        toWeb({ type: 'sms_error', message: error instanceof Error ? error.message : 'Could not update notification history settings.' });
+      }
+    }
+    if (m.type === 'scan_sms_inbox') {
+      try {
+        if (Platform.OS !== 'android') throw new Error('SMS inbox import is available on Android only.');
+        const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS);
+        if (permission !== PermissionsAndroid.RESULTS.GRANTED) throw new Error('SMS permission was not granted.');
+        const offset = Number.isInteger(m.offset) && m.offset >= 0 ? m.offset : 0;
+        const messages = await readInbox(200, offset);
+        let identified = 0;
+        for (const sms of messages) {
+          const outcome = await handleNotification(JSON.stringify({
+            app: 'sms.inbox', sender: sms.sender || '', text: sms.text, time: sms.time,
+          }), realDeps);
+          if (outcome !== 'ignored') identified++;
+        }
+        toWeb({ type: 'sms_scan_complete', scanned: messages.length, identified, nextOffset: messages.length === 200 ? offset + messages.length : 0 });
+      } catch (error) {
+        toWeb({ type: 'sms_error', message: error instanceof Error ? error.message : 'Could not scan the SMS inbox.' });
+      }
+    }
     if (m.type === 'request_notif_access') { requestPermission(); }
     if (m.type === 'request_prompt_notifications') { Linking.openSettings().catch(() => {}); }
+    if (m.type === 'request_microphone_permission' && Platform.OS === 'android') {
+      const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+      if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) await Linking.openSettings();
+      await sendStatus();
+    }
     if (m.type === 'request_battery') requestIgnoreBatteryOptimizations();
     if (m.type === 'digest' && typeof m.time === 'string') scheduleDigest(m.time, realSched).catch(() => {});
     if (m.type === 'exit') BackHandler.exitApp();

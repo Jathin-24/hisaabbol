@@ -24,6 +24,7 @@ If the purpose is unclear, use label "Expense", low confidence, and a short foll
 Hinglish: 'X ne udhaar liya' = X borrowed from me (i_lent); 'X se udhaar liya' = I borrowed (i_borrowed); 'X ko udhaar diya' = i_lent;
 'X ne udhaar diya' = i_borrowed. Loans -> category 'Lent (udhaar)'; repayments -> 'Repaid'.
 When the user says "I gave/give [amount] to [person]" with a clear person recipient, treat it as money lent to that person, not a regular expense.
+For lending, use the short label "Lent to [person]" (or "Borrowed from [person]"); never use the spoken narration as the title. Do not invent a person's name; ask who if it is missing.
 If unsure (confidence<0.5) add a SHORT follow_up_question in the user's language. Label = 2-5 words in English."""
 
 
@@ -61,6 +62,8 @@ async def understand(transcript: str, amount_paise: int | None, counterparty: st
                 if not (isinstance(u, dict) and u.get("direction") in ("i_lent", "i_borrowed", "repaid_by_me", "repaid_to_me")):
                     u = None
                 if rule_udhaar:
+                    if not rule_udhaar.get("person") and u and isinstance(u.get("person"), str):
+                        rule_udhaar = {**rule_udhaar, "person": u["person"]}
                     u = rule_udhaar
                     if rule_category in ("Lent (udhaar)", "Repaid"):
                         for item in items:

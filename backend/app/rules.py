@@ -58,9 +58,19 @@ def categorize(text: str, counterparty: str | None = None, is_person: bool | Non
     return "Other", 0.2
 
 
-_LEND = re.compile(r"\b(udhaar|udhar|lent|loan|borrow(?:ed)?|उधार|అప్పు)\b", re.I)
+_LEND = re.compile(r"\b(udhaar|udhar|lend(?:ing|ed)?|lent|loan|borrow(?:ed|ing)?|उधार|అప్పు)\b", re.I)
 _REPAY = re.compile(r"\b(returned|repaid|wapas|paid back|lauta\w*|वापस|తిరిగి)\b", re.I)
 _NAME = r"([A-Za-z\u0900-\u097F\u0C00-\u0C7F]{2,20})"
+_LEND_VERB = r"(?:give|gave|giving|lend|lent|lending)"
+
+
+def _person_name(value: str) -> str | None:
+    value = re.sub(r"^(?:(?:my|the|a|an)\s+)?(?:(?:friend|brother|sister|cousin|mother|mom|father|dad)\s+)?(?:named\s+)?",
+                   "", value.strip(), flags=re.I)
+    value = re.sub(r"\s+(?:for|because|as|and)\b.*$", "", value, flags=re.I).strip()
+    if not value or value.lower() in {"friend", "brother", "sister", "cousin", "mother", "mom", "father", "dad"}:
+        return None
+    return value[:60]
 
 
 def detect_udhaar(text: str, direction: str, counterparty: str | None):
@@ -81,12 +91,21 @@ def detect_udhaar(text: str, direction: str, counterparty: str | None):
             d = "repaid_by_me" if direction == "debit" else "repaid_to_me"
         return "Repaid", {"person": (person or counterparty), "direction": d}
     gave_to = re.search(
-        rf"\b(?:i\s+)?(?:give|gave|giving)\b(?P<middle>[^,.!?]{{0,60}})\bto\s+"
-        rf"(?P<person>{_NAME}(?:\s+{_NAME}){{0,2}}?)(?=\s+(?:for|because|as|and)\b|[,.!?]|$)",
+        rf"\b(?:i\s+)?{_LEND_VERB}\b(?P<middle>[^,.!?]{{0,80}})\bto\s+"
+        r"(?P<person>[^,.!?]{2,60}?)(?=\s+(?:for|because|as|and)\b|[,.!?]|$)",
         t, re.I,
     )
     if gave_to and extract_amounts(gave_to.group("middle")):
-        return "Lent (udhaar)", {"person": gave_to.group("person").strip(), "direction": "i_lent"}
+        person = _person_name(gave_to.group("person"))
+        return "Lent (udhaar)", {"person": person or counterparty, "direction": "i_lent"}
+    given_before_amount = re.search(
+        rf"\b(?:i\s+)?{_LEND_VERB}\s+(?P<person>[^,.!?]{{2,60}}?)\s+(?=(?:₹|rs\.?\s*)?\d)",
+        t, re.I,
+    )
+    if given_before_amount and extract_amounts(t[given_before_amount.end():]):
+        person = _person_name(given_before_amount.group("person"))
+        if person:
+            return "Lent (udhaar)", {"person": person, "direction": "i_lent"}
     if _LEND.search(low):
         pats = [
             (rf"{_NAME}\s+ne\b.*(?:udhaar|udhar|उधार|loan).*\b(?:liya|liye|लिया)", "i_lent"),

@@ -1,16 +1,18 @@
-# 11 — Android app (auto-detects payments from notifications)
+# 11 — Android app (auto-detects payments from SMS and notifications)
 
 `android-app/` is a thin Expo (SDK 54) shell: **the same tested web UI inside a WebView**, plus the native part the web cannot do — reading payment notifications in the background.
 
 ```
 bank SMS / GPay / PhonePe notification
-   └► HBNotificationListenerService (Java)   drops everything not from an allow-listed app, reads text only (no icons/images)
+   └► HBNotificationListenerService (Java)   defaults to an allow-list; user can opt in to every app, reads text only (no icons/images)
         └► HBHeadlessTaskService → JS task "HBNotification" (runs even when the app is closed)
              └► src/ingest.ts: parsePayment() ON THE PHONE → only {amount, payee, ref, last4, time} are POSTed to /captures/ingest
                   └► server says "prompt" → local notification "₹450 paid to ZOMATO — What was it for?"
                        └► tap → app opens straight on the Capture screen → hold phone near mouth, tap, speak → draft → Save
 ```
-**Privacy:** the message text never leaves the phone (a unit test asserts the posted body contains none of it). The allow-list is enforced in native code, before JavaScript runs. We do not use the READ_SMS permission.
+**Notification and SMS access are opt-in:** by default, payment processing accepts notifications from a supported-app allow-list. The Notification history screen can opt in to all app notifications, including message previews; this requires the user to grant Android Notification access. The same screen can scan received inbox messages in batches of 200 or enable monitoring of new incoming SMS; both require Android SMS permissions. Payment extraction runs on-device; only structured payment details are sent to the server. When their respective storage switches are enabled, original notification previews or SMS text are kept locally in the shared 100-entry history. Non-payment messages are included in history when their text-storage option is on. Users can delete individual entries, clear history, or switch off a text-storage option to erase that source's saved text.
+
+**Privacy:** raw SMS/notification text is never included in the API request (covered by unit tests). Optional SMS import queries received inbox messages only; sent messages are not read. Notification previews and SMS text remain on-device, are bounded to 100 history entries, and can be individually deleted or cleared. `READ_SMS` / `RECEIVE_SMS` are sensitive Android permissions and may require a Google Play declaration/review; direct APK sideloading avoids Play review but not the user's runtime permission prompt.
 
 **Unanswered payments:** when the app opens after onboarding, it opens the oldest pending payment directly. The Home and Activity screens also list every unanswered payment. A daily reminder at the time chosen in Settings opens Activity so the user can answer or skip the pending payments. Tapping a payment notification opens that exact capture. Tapped notification routes are queued until the WebView has registered its message handler, avoiding a startup race.
 
@@ -39,7 +41,8 @@ The Render Blueprint is configured for the free plan for hackathon demos. Free i
 ## First run on the phone
 1. Open the app → it asks for the server address (pre-filled if you built with `EXPO_PUBLIC_SERVER_URL`) → onboarding → on the last step tap **Turn on notification access** → switch HisaabBol on in Android settings → come back. If skipped, the Home and More screens keep a notification-access shortcut until enabled.
 2. Allow microphone and notifications when asked. If voice still does not start, open Android **Settings → Apps → HisaabBol → Permissions → Microphone** and allow it. The connected server must use HTTPS. On Xiaomi/Oppo/Vivo/Samsung also allow **autostart / unrestricted battery** or the OS will kill the background service.
-3. Payment alerts are accepted only from the Android package allow-list in `android-app/src/config.ts` (UPI apps and supported messaging apps). Bank alerts delivered through an unsupported banking app are ignored; add its verified package ID to that list and rebuild if needed.
+3. Payment alerts are accepted only from the Android package allow-list in `android-app/src/config.ts` by default. To read previews from all apps, enable **Read notifications from all apps** in Notification history and grant HisaabBol Android Notification access.
+4. On **More → Notification history**, opt in to store all-app notification text locally. Separately, choose whether to keep original SMS text; scan the inbox in batches or enable new-SMS monitoring and grant SMS permissions. Turn off the corresponding text-storage switch to erase saved text; remove individual history entries with the delete button.
 
 ## Device test checklist (I could not run these — please do, in this order)
 | # | Test | Expected |
@@ -53,10 +56,14 @@ The Render Blueprint is configured for the free plan for hackathon demos. Free i
 | 7 | Same payment via bank SMS + GPay notification | only ONE prompt (server dedupes) |
 | 8 | OTP / promo SMS | nothing happens |
 | 9 | Reboot phone, pay again | still detected (Android re-binds the listener automatically) |
+| 10 | Scan SMS inbox with original-text storage on | messages appear in local history; only payment details are sent |
+| 11 | Opt in to monitor new SMS and receive a payment SMS | one local question is shown when a completed payment is recognized |
+| 12 | Turn off original SMS storage / delete a history entry | saved original text is erased locally; other entries remain |
+| 13 | Opt in to all notifications, receive a non-payment alert, then turn the option off | preview appears only in local history while enabled and is erased when disabled |
 If 3 fails: `adb logcat -s HBNotificationListener ReactNativeJS` — the first thing to check is that the package id of your UPI app is in `ALLOWED_PACKAGES` (Settings → Apps → app info, or `adb shell pm list packages | grep -i pay`).
 
 ## Honest status
-✅ TypeScript compiles; 9 unit tests (whitelisting is native; parsing/privacy/queueing/prompting are tested); `expo prebuild` generates the Android project; Expo autolinking resolves the native module (`HBNotificationListenerPackage`).
-❌ **Not compiled or run on a device by me** (no Android SDK here): the 5 Java files in `modules/hb-notification-listener/android` are small and follow the standard HeadlessJsTaskService pattern, but a first Gradle build may need a tweak. WebView microphone permission flow is standard but untested here.
+✅ TypeScript compiles; tests cover notification/SMS parsing, upload privacy, local history controls, and the opt-in all-app notification setting; the native bridge adds inbox querying and an opt-in incoming-SMS receiver.
+⚠️ SMS features need an Android rebuild and explicit runtime permissions. Test inbox scanning, incoming SMS, background behavior, and permission denial on a physical device before relying on them.
 ⚠️ Package ids in the allow-list are from memory — verify on your phone. Bank apps' own notifications are not allow-listed by default (add them if you want them).
 ⚠️ Android only. iOS does not allow reading other apps' notifications.

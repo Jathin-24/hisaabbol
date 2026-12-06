@@ -10,6 +10,11 @@ export const native = {
   present: !!window.ReactNativeWebView,
   status: 'unknown',
   notificationsEnabled: null,
+  microphoneEnabled: null,
+  backgroundEnabled: null,
+  smsTrackingEnabled: false,
+  smsStoreTextEnabled: false,
+  allNotificationsEnabled: false,
   send(msg) { if (this.present) window.ReactNativeWebView.postMessage(JSON.stringify(msg)); },
   listeners: [],
   on(fn) { this.listeners.push(fn); return () => { this.listeners = this.listeners.filter(x => x !== fn); }; },
@@ -32,7 +37,13 @@ export const native = {
     return new Promise((resolve, reject) => {
       let timer;
       const off = this.on(m => {
-        if (m.type === 'notification_history') { clearTimeout(timer); off(); resolve(Array.isArray(m.entries) ? m.entries : []); }
+        if (m.type === 'notification_history') {
+          clearTimeout(timer); off();
+          native.smsTrackingEnabled = m.sms?.tracking === true;
+          native.smsStoreTextEnabled = m.sms?.storeText === true;
+          native.allNotificationsEnabled = m.sms?.allNotifications === true;
+          resolve(Array.isArray(m.entries) ? m.entries : []);
+        }
         if (m.type === 'notification_history_error') { clearTimeout(timer); off(); reject(new Error(m.message || 'Could not load notification history.')); }
       });
       timer = setTimeout(() => { off(); reject(new Error('Timed out loading notification history.')); }, 5000);
@@ -51,11 +62,33 @@ export const native = {
       this.send({ type: 'clear_notification_history' });
     });
   },
+  deleteNotificationHistoryEntry(id) {
+    if (!this.present) return Promise.reject(new Error('Notification history is available in the Android app.'));
+    return new Promise((resolve, reject) => {
+      let timer;
+      const off = this.on(m => {
+        if (m.type === 'notification_history_cleared') { clearTimeout(timer); off(); resolve(); }
+        if (m.type === 'notification_history_error') { clearTimeout(timer); off(); reject(new Error(m.message || 'Could not delete this history entry.')); }
+      });
+      timer = setTimeout(() => { off(); reject(new Error('Timed out deleting this history entry.')); }, 5000);
+      this.send({ type: 'delete_notification_history_entry', id });
+    });
+  },
 };
 function onNativeMsg(ev) {
   let m = ev.data; if (typeof m === 'string') { try { m = JSON.parse(m); } catch { return; } }
   if (!m || !m.type) return;
-  if (m.type === 'notif_status') { native.status = m.status; native.notificationsEnabled = m.notifications; }
+  if (m.type === 'notif_status') {
+    native.status = m.status;
+    native.notificationsEnabled = m.notifications;
+    native.microphoneEnabled = m.microphone;
+    native.backgroundEnabled = m.battery;
+  }
+  if (m.type === 'sms_settings_updated' && m.sms) {
+    native.smsTrackingEnabled = m.sms.tracking === true;
+    native.smsStoreTextEnabled = m.sms.storeText === true;
+    native.allNotificationsEnabled = m.sms.allNotifications === true;
+  }
   native.listeners.forEach(f => f(m));
 }
 window.addEventListener('message', onNativeMsg); document.addEventListener('message', onNativeMsg);

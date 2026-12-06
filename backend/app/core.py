@@ -226,6 +226,10 @@ def create_transaction(db, user, *, capture_id=None, direction="debit", amount_p
     if direction not in ("debit", "credit"):
         raise ApiError(422, "bad_direction", "direction must be debit or credit")
     clean = _validate_items(items or [], amount_paise)
+    if any(item["category"] in ("Lent (udhaar)", "Repaid") for item in clean):
+        person = ((udhaar_hint or {}).get("person") or counterparty or "").strip()
+        if not person:
+            raise ApiError(422, "udhaar_person_required", "Add the person's name so this lending or repayment can be tracked.")
     when = iso(parse_when(occurred_at, tz))
     cur = db.execute(
         "INSERT INTO transactions(user_id,capture_id,direction,amount_paise,counterparty,occurred_at,instrument,account_last4,user_note,"
@@ -343,7 +347,19 @@ def list_transactions(db, uid, *, month=None, category=None, q=None, direction=N
 def normalize_draft(res: dict, amount_paise: int | None, counterparty: str | None, rules_map: dict, direction: str,
                     transcript: str, language: str | None) -> dict:
     items = [dict(i) for i in res.get("items", [])] or [{"label": counterparty or "Expense", "amount_paise": None, "category": "Other", "note": None}]
-    udh = res.get("udhaar")
+    udh = dict(res["udhaar"]) if isinstance(res.get("udhaar"), dict) else None
+    if udh and udh.get("direction") not in ("i_lent", "i_borrowed", "repaid_by_me", "repaid_to_me"):
+        udh = None
+    _, rule_udhaar = rules.detect_udhaar(transcript, direction, counterparty)
+    if rule_udhaar:
+        if not rule_udhaar.get("person") and udh and udh.get("person"):
+            rule_udhaar = {**rule_udhaar, "person": udh["person"]}
+        udh = rule_udhaar
+    elif udh is None and any(i.get("category") in ("Lent (udhaar)", "Repaid") for i in items):
+        udh_direction = ("repaid_by_me" if direction == "debit" else "repaid_to_me") if any(
+            i.get("category") == "Repaid" for i in items
+        ) else ("i_lent" if direction == "debit" else "i_borrowed")
+        udh = {"person": counterparty or "", "direction": udh_direction}
     conf = float(res.get("confidence", 0.5))
     follow = res.get("follow_up_question")
     review = conf < 0.5
@@ -355,6 +371,20 @@ def normalize_draft(res: dict, amount_paise: int | None, counterparty: str | Non
             it["category"] = "Income"
         if udh and len(items) == 1 and it["category"] not in ("Lent (udhaar)", "Repaid"):
             it["category"] = "Repaid" if udh["direction"].startswith("repaid") else "Lent (udhaar)"
+    if udh and len(items) == 1:
+        person = str(udh.get("person") or counterparty or "").strip()
+        udh["person"] = person
+        if udh.get("direction") in ("i_lent", "i_borrowed"):
+            items[0]["category"] = "Lent (udhaar)"
+            items[0]["label"] = (f"Lent to {person}" if udh["direction"] == "i_lent" else f"Borrowed from {person}") if person else "Lending"
+            if not person:
+                follow = follow or "Who was this lent to?"
+        elif udh.get("direction") in ("repaid_by_me", "repaid_to_me"):
+            items[0]["category"] = "Repaid"
+            if person:
+                items[0]["label"] = f"Repaid {'to' if udh['direction'] == 'repaid_by_me' else 'by'} {person}"
+            else:
+                follow = follow or "Who was repaid?"
     if amount_paise:
         if len(items) == 1:
             items[0]["amount_paise"] = amount_paise

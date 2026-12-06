@@ -215,6 +215,38 @@ def test_cash_voice_give_to_person_is_tracked_as_udhaar(client, user, monkeypatc
     assert client.get(f"{H}/reports/monthly", headers=user).json()["total_spent_paise"] == 0
 
 
+def test_lending_voice_with_friend_name_gets_short_label_and_creates_udhaar(client, user):
+    transcript = "Today I gave my friend Rahul 500 rupees as a lending"
+    draft = client.post(f"{H}/cash/note", headers=user, json={"text": transcript}).json()["draft"]
+    assert draft["items"][0]["label"] == "Lent to Rahul"
+    assert draft["items"][0]["category"] == "Lent (udhaar)"
+    assert draft["udhaar"] == {"person": "Rahul", "direction": "i_lent"}
+
+    saved = client.post(f"{H}/transactions", headers=user, json={
+        "amount_paise": draft["amount_paise"], "items": draft["items"], "transcript": transcript,
+        "udhaar": draft["udhaar"],
+    }).json()
+    loans = client.get(f"{H}/udhaar", headers=user).json()
+    assert loans["you_will_get_paise"] == draft["amount_paise"]
+    assert loans["items"][0]["person"] == "Rahul"
+    assert saved["udhaar_updates"][0]["person"] == "Rahul"
+
+
+def test_lending_without_person_is_not_saved_untracked(client, user):
+    draft = client.post(f"{H}/cash/note", headers=user, json={"text": "I gave 500 rupees as lending"}).json()["draft"]
+    assert draft["items"][0]["label"] == "Lending"
+    assert draft["udhaar"] == {"person": "", "direction": "i_lent"}
+    assert draft["follow_up_question"] == "Who was this lent to?"
+
+    response = client.post(f"{H}/transactions", headers=user, json={
+        "amount_paise": 50000,
+        "items": [{"label": "Lending", "amount_paise": 50000, "category": "Lent (udhaar)"}],
+    })
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "udhaar_person_required"
+    assert client.get(f"{H}/udhaar", headers=user).json()["items"] == []
+
+
 def test_budget_alerts_fire_once(client, user):
     client.put(f"{H}/budgets", json={"category": "Food & Dining", "limit_paise": 100000}, headers=user)
     assert client.put(f"{H}/budgets", json={"category": "Lent (udhaar)", "limit_paise": 1}, headers=user).status_code == 422

@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "HisaabBol", "slug": "hisaabbol", "version": "1.0.2", "orientation": "portrait", "scheme": "hisaabbol", "userInterfaceStyle": "automatic",
+    "name": "HisaabBol", "slug": "hisaabbol", "version": "1.0.4", "orientation": "portrait", "scheme": "hisaabbol", "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png", "newArchEnabled": false, "backgroundColor": "#fbf8f3",
     "android": {
-      "package": "app.hisaabbol", "versionCode": 3,
+      "package": "app.hisaabbol", "versionCode": 5,
       "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#d9480f" },
-      "permissions": ["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS", "android.permission.POST_NOTIFICATIONS", "android.permission.INTERNET", "android.permission.WAKE_LOCK"]
+      "permissions": ["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS", "android.permission.POST_NOTIFICATIONS", "android.permission.READ_SMS", "android.permission.RECEIVE_SMS", "android.permission.INTERNET", "android.permission.WAKE_LOCK"]
     },
     "plugins": ["expo-secure-store", ["expo-notifications", { "color": "#d9480f" }], ["expo-build-properties", { "android": { "compileSdkVersion": 36, "targetSdkVersion": 36, "minSdkVersion": 24 } }]]
   }

@@ -11,6 +11,8 @@ export interface NotificationHistoryEntry {
   direction?: 'debit' | 'credit';
   amountPaise?: number;
   counterparty?: string | null;
+  sender?: string | null;
+  rawText?: string;
 }
 export interface Deps {
   getSession(): Promise<Session | null>;
@@ -18,10 +20,18 @@ export interface Deps {
   notify(n: { title: string; body: string; captureId: number }): Promise<void>;
   queue: { push(i: QueuedIngest): Promise<void>; drain(): Promise<QueuedIngest[]> };
   recordHistory(entry: NotificationHistoryEntry): Promise<void>;
+  shouldStoreSmsText?(): Promise<boolean>;
+  shouldStoreNotificationText?(): Promise<boolean>;
 }
 export type Outcome = 'ignored' | 'prompt' | 'saved' | 'duplicate' | 'queued' | 'no_session' | 'error' | 'prompt_failed';
 
 function historyId() { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
+
+function smsHistoryId(sender: string, time: string, text: string) {
+  let hash = 2166136261;
+  for (const char of `${sender}|${time}|${text}`) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return `sms-${(hash >>> 0).toString(36)}`;
+}
 
 async function saveHistory(deps: Deps, entry: NotificationHistoryEntry) {
   try { await deps.recordHistory(entry); }
@@ -87,22 +97,33 @@ export async function flushQueue(deps: Deps): Promise<number> {
 
 /** Handles one forwarded notification (JSON string from the native service). Only structured fields leave the phone. */
 export async function handleNotification(raw: string, deps: Deps): Promise<Outcome> {
-  let n: { app?: string; title?: string; text?: string; bigText?: string; time?: string };
+  let n: { app?: string; title?: string; text?: string; bigText?: string; time?: string; sender?: string };
   try { n = JSON.parse(raw); } catch { return 'ignored'; }
-  const text = [n.title, n.bigText || n.text].filter(Boolean).join(' | ');
+  const isSms = n.app === 'sms.inbox';
+  const text = isSms ? (n.text || '') : [n.title, n.bigText || n.text].filter(Boolean).join(' | ');
   const parsedDate = new Date(Number(n.time) || Date.now());
   const when = Number.isFinite(parsedDate.getTime()) ? parsedDate.toISOString() : new Date().toISOString();
-  const id = historyId();
+  const id = isSms ? smsHistoryId(n.sender || '', n.time || '', text) : historyId();
   const app = n.app || 'unknown';
-  const log = (outcome: Outcome, p?: ReturnType<typeof parsePayment>) => saveHistory(deps, {
-    id, receivedAt: when, app, outcome,
-    ...(p ? { direction: p.direction, amountPaise: Math.round(p.amount * 100), counterparty: p.counterparty } : {}),
-  });
-  const p = parsePayment(text, { source: 'notification', receivedAt: when });
-  if (!p) { await log('ignored'); return 'ignored'; } // OTPs, promos, chats, anything that isn't a completed payment
+  const log = async (outcome: Outcome, p?: ReturnType<typeof parsePayment>) => {
+    const storeText = isSms
+      ? Boolean(deps.shouldStoreSmsText && await deps.shouldStoreSmsText())
+      : Boolean(deps.shouldStoreNotificationText && await deps.shouldStoreNotificationText());
+    await saveHistory(deps, {
+      id, receivedAt: when, app, outcome,
+      ...(storeText && typeof n.sender === 'string' ? { sender: n.sender.slice(0, 120) } : {}),
+      ...(storeText ? { rawText: text.slice(0, 4000) } : {}),
+      ...(p ? { direction: p.direction, amountPaise: Math.round(p.amount * 100), counterparty: p.counterparty } : {}),
+    });
+  };
+  const p = parsePayment(text, { source: isSms ? 'sms' : 'notification', receivedAt: when });
+  if (!p) {
+    await log('ignored');
+    return 'ignored';
+  } // OTPs, promos, chats, anything that isn't a completed payment
 
   const body = { parsed: { direction: p.direction, amount: p.amount, counterparty: p.counterparty, counterparty_is_person: p.counterpartyIsPerson, upi_ref: p.upiRef, account_last4: p.accountLast4, instrument: p.instrument, occurred_at: p.occurredAt },
-    source: 'notification', received_at: when, package: n.app }; // NOTE: no raw text, title or body is ever included
+    source: isSms ? 'sms' : 'notification', received_at: when, package: n.app };
   const s = await deps.getSession();
   if (!s) { await deps.queue.push({ body, at: Date.now(), historyId: id }); await log('no_session', p); return 'no_session'; }
   await flushQueue(deps).catch(() => {});

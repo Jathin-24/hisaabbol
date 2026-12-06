@@ -105,7 +105,17 @@ async function loadCore() {
 }
 async function boot() {
   applyPrefs(); showLock();
-  native.on(m => { if (m.type === 'open_capture') location.hash = '#/capture/' + m.id; if (m.type === 'navigate' && /^#\/[a-z]+$/.test(m.hash || '')) location.hash = m.hash; if (m.type === 'back') goBack(); if (m.type === 'notif_status' && /^#\/(home|more|onboarding)/.test(location.hash)) route(); });
+  native.on(m => {
+    if (m.type === 'open_capture') location.hash = '#/capture/' + m.id;
+    if (m.type === 'navigate' && /^#\/[a-z]+$/.test(m.hash || '')) location.hash = m.hash;
+    if (m.type === 'back') goBack();
+    if (m.type === 'sms_scan_complete') {
+      localStorage.setItem('hb_sms_scan_offset', String(m.nextOffset || 0));
+      toast(t('smsScanComplete', { identified: m.identified, scanned: m.scanned }));
+    }
+    if (m.type === 'sms_error') toast(m.message || t('smsError'), 1);
+    if (['notif_status', 'notification_history_cleared', 'sms_settings_updated', 'sms_scan_complete', 'sms_error'].includes(m.type) && /^#\/(home|more|onboarding|diagnostics|notifications)/.test(location.hash)) route();
+  });
   try { await ensureSession(); await loadCore(); } catch (e) {
     if (e instanceof ApiErr && e.code === 'registration_closed') native.send({ type: 'registration_rejected' });
     $('#view').innerHTML = empty('⚠️', 'Can’t reach the server', e.message); return;
@@ -278,22 +288,28 @@ const notificationSource = app => ({
   'net.one97.paytm': 'Paytm', 'in.org.npci.upiapp': 'BHIM',
   'in.amazon.mShop.android.shopping': 'Amazon', 'com.dreamplug.androidapp': 'CRED',
   'com.google.android.apps.messaging': 'Google Messages', 'com.samsung.android.messaging': 'Samsung Messages',
-  'com.android.mms': 'Messages', 'com.android.messaging': 'Messages',
+  'com.android.mms': 'Messages', 'com.android.messaging': 'Messages', 'sms.inbox': 'SMS',
 }[app] || app || t('unknownApp'));
 async function notifications() {
   if (!native.present) return `<div class="topbar" style="padding:6px 0"><h1>${t('notificationHistory')}</h1></div>${empty('📱', t('androidOnly'), t('historyAndroidOnly'))}`;
   const entries = await native.requestNotificationHistory();
-  const rows = entries.map(x => {
+  const smsControls = `<div class="card"><h2>${t('smsTools')}</h2>
+    <div class="row between"><div class="grow"><b>${t('allNotifications')}</b><div class="xs mut">${t('allNotificationsHint')}</div></div><label class="sw"><input type="checkbox" data-in="all-notifications" ${native.allNotificationsEnabled ? 'checked' : ''}><i></i></label></div>
+    <div class="row between"><div class="grow"><b>${t('smsMonitoring')}</b><div class="xs mut">${t('smsMonitoringHint')}</div></div><label class="sw"><input type="checkbox" data-in="sms-monitoring" ${native.smsTrackingEnabled ? 'checked' : ''}><i></i></label></div>
+    <div class="row between" style="margin-top:14px"><div class="grow"><b>${t('storeSmsText')}</b><div class="xs mut">${t('storeSmsTextHint')}</div></div><label class="sw"><input type="checkbox" data-in="sms-store-text" ${native.smsStoreTextEnabled ? 'checked' : ''}><i></i></label></div>
+    <button class="primary full" style="margin-top:14px" data-act="scan-sms-inbox" data-offset="${esc(localStorage.getItem('hb_sms_scan_offset') || '0')}">${Number(localStorage.getItem('hb_sms_scan_offset') || 0) > 0 ? t('scanSmsOlder') : t('scanSmsInbox')}</button><div class="xs mut" style="margin-top:8px">${t('scanSmsHint')}</div></div>`;
+  const historyList = entries.map(x => {
     const when = new Date(x.receivedAt);
     const date = Number.isNaN(when.getTime()) ? '' : when.toLocaleString(prefs.ui === 'hi' ? 'hi-IN' : prefs.ui === 'te' ? 'te-IN' : 'en-IN', { dateStyle: 'medium', timeStyle: 'short' });
     const recognized = Number.isFinite(x.amountPaise);
-    return `<div class="notification-entry"><div class="row between"><b>${esc(notificationSource(x.app))}</b><span class="pill">${esc(historyOutcome(x.outcome))}</span></div>
+    return `<div class="notification-entry"><div class="row between"><b>${esc(notificationSource(x.app))}</b><span class="row tight"><span class="pill">${esc(historyOutcome(x.outcome))}</span><button class="ghost" aria-label="${t('delete')}" data-act="delete-history-entry" data-id="${esc(x.id)}">✕</button></span></div>
       <div class="xs mut" style="margin-top:4px">${esc(date)}</div>
-      ${recognized ? `<div class="row between" style="margin-top:8px"><span>${esc(x.counterparty || t('unknownPayee'))} · ${t(x.direction === 'credit' ? 'historyCredit' : 'historyDebit')}</span><b class="amt">${inr(x.amountPaise)}</b></div>` : `<div class="sm mut" style="margin-top:6px">${t('noPaymentFound')}</div>`}</div>`;
+      ${recognized ? `<div class="row between" style="margin-top:8px"><span>${esc(x.counterparty || t('unknownPayee'))} · ${t(x.direction === 'credit' ? 'historyCredit' : 'historyDebit')}</span><b class="amt">${inr(x.amountPaise)}</b></div>` : `<div class="sm mut" style="margin-top:6px">${t('noPaymentFound')}</div>`}
+      ${x.rawText ? `<details style="margin-top:8px"><summary>${esc(t(x.app === 'sms.inbox' ? 'originalSms' : 'originalNotification'))}${x.sender ? ` · ${esc(x.sender)}` : ''}</summary><div style="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">${esc(x.rawText)}</div></details>` : ''}</div>`;
   }).join('');
   return `<div class="topbar" style="padding:6px 0"><div><h1>${t('notificationHistory')}</h1><div class="sm mut">${t('historyCount', { n: entries.length })}</div></div>${entries.length ? `<button class="ghost" data-act="clear-notification-history">${t('clear')}</button>` : ''}</div>
-    <div class="card flat sm">${t('historyPrivacy')}</div>
-    ${entries.length ? `<div class="card" style="padding:4px 16px"><div class="notification-list">${rows}</div></div>` : empty('🔔', t('noNotificationHistory'), t('historyEmptyHint'))}`;
+    ${smsControls}<div class="card flat sm">${t('historyPrivacy')}</div>
+    ${entries.length ? `<div class="card" style="padding:4px 16px"><div class="notification-list">${historyList}</div></div>` : empty('🔔', t('noNotificationHistory'), t('historyEmptyHint'))}`;
 }
 async function udhaar() {
   const u = await api('/udhaar');
@@ -331,12 +347,21 @@ function settings() {
 }
 async function diagnostics() {
   const [d, h] = await Promise.all([api('/diagnostics'), fetch('/api/v1/health').then(r => r.json())]);
-  return `<div class="topbar" style="padding:6px 0"><h1>${t('diagnostics')}</h1></div><div class="card"><h3>${t('server')}</h3><p class="sm mut">Speech: ${h.gnani_mock ? 'mock' : h.gnani_configured ? 'Gnani live' : 'not configured'} · ${h.stt_model} · Understanding: ${h.llm}</p></div>
+  const listenerEnabled = native.status === 'unknown' ? null : native.status === 'authorized';
+  const readiness = native.present ? `<div class="card"><h3>${t('deviceReadiness')}</h3>
+    ${[
+      [t('incomingAlerts'), listenerEnabled, listenerEnabled === false ? ['enable-access', t('enableAccess')] : null],
+      [t('questionDelivery'), native.notificationsEnabled, native.notificationsEnabled === false ? ['enable-prompts', t('enablePrompts')] : null],
+      [t('microphone'), native.microphoneEnabled, native.microphoneEnabled === false ? ['enable-microphone', t('enableMicrophone')] : null],
+      [t('background'), native.backgroundEnabled, native.backgroundEnabled === false ? ['enable-background', t('enableBackground')] : null],
+    ].map(([label, enabled, action]) => `<div class="row between" style="margin-top:10px"><span>${label}</span><b class="sm ${enabled === true ? 'in' : ''}">${enabled == null ? t('checking') : enabled ? t('ready') : t('needsSetup')}</b></div>${action ? `<button class="full" style="margin-top:6px" data-act="${action[0]}">${action[1]}</button>` : ''}`).join('')}
+    <p class="xs mut" style="margin-bottom:0">${t('notifScope')}</p></div>` : `<div class="card flat sm">${t('androidOnly')}</div>`;
+  return `<div class="topbar" style="padding:6px 0"><h1>${t('diagnostics')}</h1></div>${readiness}<div class="card"><h3>${t('server')}</h3><p class="sm mut">Speech: ${h.gnani_mock ? 'mock' : h.gnani_configured ? 'Gnani live' : 'not configured'} · ${h.stt_model} · Understanding: ${h.llm}</p></div>
   <div class="card"><h3>${t('usage')}</h3><p class="sm mut">${t('credits')}</p>${Object.entries(d.gnani_usage).map(([k, v]) => `<div class="row between"><span>${k.toUpperCase()}</span><span>${v.calls_total} calls · ${v.avg_latency_ms} ms</span></div>`).join('') || '<p class="sm mut">—</p>'}</div>
   <div class="card"><h3>API</h3>${d.recent_api_calls.map(c => `<div class="row between xs"><span>${c.method} ${esc(c.route.replace('/api/v1', ''))}</span><span>${c.status} · ${c.latency_ms}ms</span></div>`).join('')}</div>`;
 }
 function privacy() {
-  return `<div class="topbar" style="padding:6px 0"><h1>${t('privacy')}</h1></div><div class="card"><ul style="padding-left:18px;margin:0"><li style="margin:8px 0">Notifications are read on your phone. Only payment alerts from banks and UPI apps are looked at; everything else is ignored.</li><li style="margin:8px 0">Only the amount, payee and time are sent to the server. The text of the message is never stored.</li><li style="margin:8px 0">Your voice clip is sent to Gnani for transcription and is not kept by this app.</li><li style="margin:8px 0">No bank login. No account. Delete everything any time from Settings.</li></ul></div>`;
+  return `<div class="topbar" style="padding:6px 0"><h1>${t('privacy')}</h1></div><div class="card"><ul style="padding-left:18px;margin:0"><li style="margin:8px 0">${t('notifScope')}</li><li style="margin:8px 0">Only the amount, payee and time are sent to the server. The text of the message is never stored.</li><li style="margin:8px 0">Your voice clip is sent to Gnani for transcription and is not kept by this app.</li><li style="margin:8px 0">No bank login. No account. Delete everything any time from Settings.</li></ul></div>`;
 }
 
 // ───────────────────────────── ONBOARDING
@@ -396,7 +421,7 @@ function draftHtml() {
   return `<div class="card flat" style="margin-top:18px"><div class="xs mut">${t('heard')}</div><div style="font-weight:600">“${esc(C.transcript)}” <button class="ghost" style="min-height:0;padding:2px 8px" data-act="cap-type">${t('edit')}</button></div></div>
    ${d.follow_up_question ? `<div class="card flat" style="border-color:var(--accent)">💬 ${esc(d.follow_up_question)}</div>` : ''}
    ${!total ? `<label>${t('amount')} (₹)</label><input id="d-total" type="number" inputmode="decimal" data-in="dtotal" placeholder="0">` : ''}
-   ${d.udhaar ? `<div class="pill acc" style="margin:6px 0">🤝 ${esc(d.udhaar.person || '')} · ${d.udhaar.direction.replace(/_/g, ' ')}</div>` : ''}
+   ${d.udhaar ? `<div class="pill acc" style="margin:6px 0">🤝 ${esc(d.udhaar.direction.replace(/_/g, ' '))}</div><label>${t('person')}</label><input data-in="udhaar-person" value="${esc(d.udhaar.person || '')}" placeholder="${t('person')}" autocomplete="off">` : ''}
    ${d.items.map((it, i) => `<div class="card" style="margin:10px 0"><div class="row"><input data-in="label" data-i="${i}" value="${esc(it.label)}" aria-label="label"><button style="flex:none" data-act="rm-item" data-i="${i}" class="${many ? '' : 'hide'}" aria-label="remove">✕</button></div>
      <div class="row between" style="margin-top:10px"><button data-act="pick-cat" data-i="${i}">${CAT_ICON[it.category] || ''} ${esc(it.category)} ▾</button>
      ${many || !total ? `<input type="number" inputmode="decimal" style="width:110px" data-in="iamt" data-i="${i}" value="${it.amount_paise ? it.amount_paise / 100 : ''}" placeholder="₹">` : `<b class="amt">${inr(it.amount_paise)}</b>`}</div></div>`).join('')}
@@ -443,6 +468,11 @@ async function saveDraft() {
   if (!total) return toast(t('howMuch'), 1);
   if (d.items.length === 1 && !d.items[0].amount_paise) d.items[0].amount_paise = total;
   if (draftSum(d) !== total) return toast('Amounts must add up', 1);
+  if (d.items.some(item => ['Lent (udhaar)', 'Repaid'].includes(item.category))) {
+    const person = (d.udhaar?.person || C.cap?.counterparty || '').trim();
+    if (!person) return toast(t('udhaarPersonRequired'), 1);
+    if (d.udhaar) d.udhaar.person = person;
+  }
   const body = { items: d.items.map(({ label, amount_paise, category, note }) => ({ label: label || 'Item', amount_paise, category, note })), transcript: C.transcript, confidence: d.confidence, needs_review: d.needs_review, udhaar: d.udhaar || undefined };
   try {
     const res = C.cap ? await outbox.post(`/captures/${C.cap.id}/confirm`, body) : await outbox.post('/transactions', { ...body, amount_paise: total, source: 'voice' });
@@ -502,6 +532,12 @@ const ACT = {
     try { await native.clearNotificationHistory(); toast(t('historyCleared')); route(); }
     catch (error) { toast(error.message || t('historyClearFailed'), 1); }
   },
+  'delete-history-entry': async el => {
+    if (!confirm(t('deleteEntryConfirm'))) return;
+    try { await native.deleteNotificationHistoryEntry(el.dataset.id); toast(t('historyCleared')); route(); }
+    catch (error) { toast(error.message || t('historyClearFailed'), 1); }
+  },
+  'scan-sms-inbox': el => { el.disabled = true; native.send({ type: 'scan_sms_inbox', offset: Number(el.dataset.offset) || 0 }); },
   'open-cap': el => { location.hash = '#/capture/' + el.dataset.id; },
   tx: el => txSheet(el.dataset.id),
   skip: async el => { await api(`/captures/${el.dataset.id}/skip`, { method: 'POST' }); S.C = null; toast(t('skip')); location.hash = '#/home'; route(); refreshPending(); },
@@ -519,6 +555,8 @@ const ACT = {
   wipe: async () => { if (confirm(t('confirmDelete'))) { await api('/me/data', { method: 'DELETE' }); toast(t('saved')); route(); } },
   'enable-access': () => native.send({ type: 'request_notif_access' }),
   'enable-prompts': () => native.send({ type: 'request_prompt_notifications' }),
+  'enable-microphone': () => native.send({ type: 'request_microphone_permission' }),
+  'enable-background': () => native.send({ type: 'request_battery' }),
   'ob-next': async () => { if (OB < 3) { OB++; route(); } else { prefs.onboarded = true; savePrefs(); OB = 0; location.hash = '#/home'; } },
   'ob-back': () => { OB = Math.max(0, OB - 1); route(); },
   'add-udhaar': () => { const s = sheet(`<h2>${t('udhaar')}</h2><label>${t('person')}</label><input id="up"><label>${t('amount')} (₹)</label><input id="ua" type="number" inputmode="decimal"><div class="seg" style="margin-top:14px"><button class="on" data-d="i_lent">${t('owesYou')}</button><button data-d="i_borrowed">${t('youOwe')}</button></div><button class="primary full" style="margin-top:14px" data-ok>${t('add')}</button>`); let dir = 'i_lent';
@@ -550,7 +588,29 @@ const ACT = {
   'cap-back': () => { S.C.phase = S.C.draft ? 'draft' : 'idle'; drawCap(); },
   'cap-text': () => { const a = $('#typed-amt')?.value; submitText($('#typed').value, a ? rupeesToPaise(a) : null); },
   quick: el => { const C = S.C; C.transcript = el.textContent.trim(); C.draft = { items: [{ label: C.cap.counterparty || 'Payment', amount_paise: C.cap.amount_paise, category: el.dataset.cat, note: null }], udhaar: /Lent|Repaid/.test(el.dataset.cat) ? { person: C.cap.counterparty, direction: el.dataset.cat === 'Repaid' ? 'repaid_by_me' : 'i_lent' } : null, confidence: 1, needs_review: false }; C.phase = 'draft'; drawCap(); },
-  'pick-cat': el => { const it = S.C.draft.items[+el.dataset.i]; catPick(it.category, c => { it.category = c; drawCap(); }); },
+  'pick-cat': el => {
+    const C = S.C, it = C.draft.items[+el.dataset.i];
+    catPick(it.category, c => {
+      it.category = c;
+      const isLoan = c === 'Lent (udhaar)', isRepayment = c === 'Repaid';
+      if (isLoan || isRepayment) {
+        const person = C.draft.udhaar?.person || C.cap?.counterparty || '';
+        const direction = isLoan
+          ? (C.cap?.direction === 'credit' ? 'i_borrowed' : 'i_lent')
+          : (C.cap?.direction === 'credit' ? 'repaid_to_me' : 'repaid_by_me');
+        C.draft.udhaar = { person, direction };
+        if (C.draft.items.length === 1) {
+          it.label = person
+            ? (isLoan ? (direction === 'i_lent' ? `Lent to ${person}` : `Borrowed from ${person}`)
+              : `Repaid ${direction === 'repaid_by_me' ? 'to' : 'by'} ${person}`)
+            : (isLoan ? 'Lending' : 'Repayment');
+        }
+      } else if (!C.draft.items.some(item => ['Lent (udhaar)', 'Repaid'].includes(item.category))) {
+        C.draft.udhaar = null;
+      }
+      drawCap();
+    });
+  },
   'rm-item': el => { S.C.draft.items.splice(+el.dataset.i, 1); drawCap(); },
   'add-item': () => { const C = S.C, d = C.draft, total = C.cap ? C.cap.amount_paise : d.amount_paise; let left = total - draftSum(d);
     if (left <= 0 && d.items.length === 1) { const half = Math.floor(total / 200) * 100 || Math.floor(total / 2); d.items[0].amount_paise = half; left = total - half; }  // first split: halve it, user adjusts
@@ -566,11 +626,40 @@ document.addEventListener('input', e => {
   const k = e.target.dataset.in; if (!k) return; const C = S.C;
   if (k === 'search') { clearTimeout(searchT); searchT = setTimeout(() => { ACT_F.q = e.target.value; route(); setTimeout(() => { const q = $('#q'); q?.focus(); q?.setSelectionRange(q.value.length, q.value.length); }, 120); }, 350); }
   if (k === 'label') C.draft.items[+e.target.dataset.i].label = e.target.value;
+  if (k === 'udhaar-person' && C?.draft?.udhaar) {
+    const previous = C.draft.udhaar.person || '', person = e.target.value.trim();
+    C.draft.udhaar.person = person;
+    if (C.draft.items.length === 1) {
+      const item = C.draft.items[0];
+      const autoLabels = ['Lending', 'Repayment', `Lent to ${previous}`, `Borrowed from ${previous}`, `Repaid to ${previous}`, `Repaid by ${previous}`];
+      if (autoLabels.includes(item.label)) {
+        item.label = person
+          ? (item.category === 'Lent (udhaar)'
+            ? (C.draft.udhaar.direction === 'i_lent' ? `Lent to ${person}` : `Borrowed from ${person}`)
+            : `Repaid ${C.draft.udhaar.direction === 'repaid_by_me' ? 'to' : 'by'} ${person}`)
+          : (item.category === 'Lent (udhaar)' ? 'Lending' : 'Repayment');
+        const labelInput = $('[data-in="label"][data-i="0"]');
+        if (labelInput) labelInput.value = item.label;
+      }
+    }
+  }
   if (k === 'iamt') { C.draft.items[+e.target.dataset.i].amount_paise = e.target.value ? rupeesToPaise(e.target.value) : null; const btn = $('[data-act=cap-save]'); const total = C.cap ? C.cap.amount_paise : draftSum(C.draft); if (btn) btn.disabled = !total || draftSum(C.draft) !== total; }
   if (k === 'dtotal') { const v = e.target.value ? rupeesToPaise(e.target.value) : null; C.draft.amount_paise = v; if (C.draft.items.length === 1) C.draft.items[0].amount_paise = v; }
 });
 document.addEventListener('change', async e => {
   const k = e.target.dataset.in; if (!k) return;
+  if (k === 'all-notifications') {
+    native.send({ type: 'set_all_notifications', enabled: e.target.checked });
+    return;
+  }
+  if (k === 'sms-monitoring') {
+    native.send({ type: 'set_sms_tracking', enabled: e.target.checked });
+    return;
+  }
+  if (k === 'sms-store-text') {
+    native.send({ type: 'set_sms_store_text', enabled: e.target.checked });
+    return;
+  }
   const put = async j => { try { S.settings = await api('/settings', { method: 'PUT', json: j }); toast(t('saved')); } catch (er) { toast(er.message, 1); route(); } };
   if (k === 'speak') put({ language_hint: e.target.value });
   if (k === 'min') put({ min_prompt_paise: Math.max(0, rupeesToPaise(e.target.value || 0)) });

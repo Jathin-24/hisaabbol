@@ -52,6 +52,12 @@ def test_rules_split_and_udhaar():
     assert rules.detect_udhaar("lent 500 to Ramesh", "debit", None)[1]["person"] == "Ramesh"
     assert rules.detect_udhaar("I gave 100 to Hamand", "debit", None) == (
         "Lent (udhaar)", {"person": "Hamand", "direction": "i_lent"})
+    assert rules.detect_udhaar("Today I gave 500 to my friend Rahul as lending", "debit", None)[1] == {
+        "person": "Rahul", "direction": "i_lent",
+    }
+    assert rules.detect_udhaar("I gave my friend Rahul 500 rupees as a lending", "debit", None)[1] == {
+        "person": "Rahul", "direction": "i_lent",
+    }
     assert rules.detect_udhaar("Give 100 to Hamand", "debit", None)[1]["person"] == "Hamand"
     assert rules.detect_udhaar("I gave 100 to Hamand for dinner", "debit", None)[1]["person"] == "Hamand"
     assert rules.detect_udhaar("I bought 100 rupees of food for Hamand", "debit", None) == (None, None)
@@ -62,6 +68,7 @@ def test_expense_labels_drop_payment_narration_and_amount():
     assert textutil.clean_expense_label("spent ₹120 on chai") == "Chai"
     assert textutil.clean_expense_label("I ate Tiffin for 100 rupees in the morning") == "Tiffin"
     assert textutil.clean_expense_label("Morning Tiffin") == "Tiffin"
+    assert textutil.clean_expense_label("Today I paid for breakfast") == "Breakfast"
     draft = rules.understand_rules("paid 50 dinner", None, None, None)
     assert draft["items"][0]["label"] == "Dinner"
     assert draft["items"][0]["amount_paise"] == 5000
