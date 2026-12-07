@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: jathin-backend
+    env: docker
+    plan: free
+    region: oregon
+    repo: https://github.com/Jathin-24/hisaabbol
+    rootDirectory: .
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: SUPABASE_URL
+        value: https://mexajzcmyuyxkkkurwjh.supabase.co
+      - key: SUPABASE_ANON_KEY
+        value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1leGFqemNteXV5eGtra3Vyd2poIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1MDk3NjcsImV4cCI6MjExMjA4NTc2N30.2Uo3euG5E5qFN_-ju0X4pK8oZGZo_4fg6aR5nb38UR8
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1leGFqemNteXV5eGtra3Vyd2poIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NjUwOTc2NywiZXhwIjoyMTEyMDg1NzY3fQ.UQudeVVWPXkoKgrYCb0JBvzBoYXL0RAQ8v0atSFq0Gg
+      - key: APP_TOKEN
+        value: change-me-in-production
