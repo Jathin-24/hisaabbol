@@ -26,4 +26,4 @@ RUN chmod +x ./start-services.sh
 # Expose both ports
 EXPOSE 5000 5001
 
-CMD ["./start-services.sh"]
+ENTRYPOINT ["./start-services.sh"]
